@@ -1,171 +1,167 @@
-# Student Data Pipeline
+# Student Data Pipeline & UI
 
-A Next.js application that uploads a raw student CSV, cleans it
-automatically, displays a live filterable shortlist with statistics,
-supports a real-time Active/Debarred toggle, and exports the shortlist to
-CSV.
+## Overview
 
-Built for the CDIE Student Tech Team technical assessment (RM Portal).
+This project is a Next.js-based student data processing application that cleans, validates, filters, shortlists, and exports student records from raw CSV files.
 
-**Live demo:** https://vercel.com/vaishnavi07sharma-2993s-projects/rm-task
+The application enforces strict data quality rules on the expected columns: Name, Gender, Grade, Math, Science, English, and Total.
 
-**Demo video:** `<add link here>`
+## Data Quality Rules
 
----
+### Name Normalization
+- Removes unnecessary spaces
+- Strips surrounding quotation marks and stray apostrophes
+- Normalizes capitalization to Title Case
 
-## Contents
+### Gender Normalization
+- Standardizes common representations such as M/male/Male to Male
+- Standardizes F/female/Female to Female
+- The raw dataset also contains ambiguous numeric codes ("0" and "1") with no way to determine which maps to which gender. These are categorized as "Undefined" rather than guessed, since guessing could silently mislabel real students with no way to detect it
 
-- [Setup](#setup)
-- [Features](#features)
-- [Architecture](#architecture)
-- [Data cleaning logic](#data-cleaning-logic)
-- [Key decisions](#key-decisions)
-- [Function reference](#function-reference)
+### Grade Normalization
+- Extracts numeric values from strings
+- Example: "Grade 10" is converted to numeric 10
+- Values outside a valid 1–12 range are treated as invalid
 
-Related docs: [FUNCTIONS.md](./FUNCTIONS.md) (line-by-line reasoning),
-[PROJECT_GUIDE.md](./PROJECT_GUIDE.md) (file map + commit history).
+### Numeric Score Conversion
+- Ensures Math, Science, English, and Total columns are strictly numeric
+- Handles both plain numbers and "NN marks"-style strings
+- Total is validated against a 0–300 range separately from individual subject scores (0–100), since Total is a sum of three subject scores
 
----
+### Missing Value Handling
+- Missing scores in Math, Science, or English are imputed using the median of that subject across the dataset, rather than treated as 0, so a single missing value doesn't unfairly crater a student's total
+- Rows with no usable Name, Gender, or Grade are dropped entirely
+
+### Exact Duplicate Removal
+- A row is only treated as a duplicate if its normalized Name, Grade, and all three scores match another row exactly
+- Similar or shared names alone are not treated as duplicates, since the dataset contains many distinct students who share a first name
+
+### Total Validation & Recalculation
+- Incorrect or missing Total values are overwritten using the formula:
+
+```text
+Total = Math + Science + English
+```
+
+## Shortlisting
+
+The application features a live, dynamic shortlisting system. Users can adjust a minimum score threshold, and the shortlist updates instantly.
+
+A student is included in the live shortlist only when they meet the following logic:
+
+```text
+Total >= Minimum Total Score
+AND
+Status = Active
+```
+
+Debarring a student removes them from the shortlist immediately, with no re-upload or refresh required.
+
+The shortlist interface displays real-time statistics:
+
+- Shortlisted: The count of students meeting the criteria
+- Average Total: The mean score of the shortlisted group
+- Highest / Lowest Total: The max and min scores in the shortlisted group
+
+## Export
+
+Users can export the current shortlist as a CSV at any time:
+
+- The export contains exactly the students currently visible in the shortlist — filtered by the minimum Total **and** Active status only
+- Debarred students and students below the current threshold are never included in the export
+
+## Tech Stack
+
+| Technology | Purpose |
+| --- | --- |
+| Next.js (App Router) | Application framework and UI |
+| TypeScript | Type-safe application logic |
+| React | Component state and interactivity |
+| PapaParse | CSV parsing and export |
 
 ## Setup
 
-Requires Node.js 18+.
+Follow these commands to run the application locally:
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/vaishnavifrsharma/RM-TASK
+```
+
+### 2. Navigate to the project directory
 
 ```bash
 cd student-data-pipeline
+```
+
+### 3. Install dependencies
+
+```bash
 npm install
+```
+
+### 4. Run the application
+
+```bash
 npm run dev
 ```
 
-Open `http://localhost:3000`. A sample CSV is included at `sample-data.csv`
-for immediate testing.
+By default, Next.js will start a local server and host the application at http://localhost:3000.
 
-Expected columns (header row required): `Name, Gender, Grade, Math, Science,
-English, Total`.
+### 5. Try it
 
-Production build:
+Upload `sample-data.csv` (included in the repo) to see the full pipeline run immediately.
+
+Expected CSV columns (header row required): `Name, Gender, Grade, Math, Science, English, Total`
+
+### Production build (optional)
 
 ```bash
 npm run build
 npm start
 ```
 
-The app is entirely client-side — no backend, no database, no environment
-variables. Uploaded data never leaves the browser.
+No environment variables, database, or backend server are required — the app is entirely client-side, and uploaded data never leaves the browser.
 
----
+## Project Structure
 
-## Features
-
-| Feature | Behavior |
-|---|---|
-| **Upload** | Click-to-upload CSV, cleaned on upload |
-| **Cleaning summary** | Live counts: rows kept, duplicates removed, totals corrected, values imputed, invalid rows dropped, undefined-gender rows |
-| **Cleaned dataset** | Displayed in its own visually distinct panel, with `corrected`/`imputed` badges |
-| **Minimum-Total filter** | Slider + number input, drives the shortlist live |
-| **Shortlist stats** | Count, average, max, min — recalculated on every change |
-| **Active/Debarred toggle** | Solid green (Active) / solid red (Debarred). Debarred students are excluded from the shortlist immediately |
-| **Export** | Downloads exactly the current filtered, active shortlist as CSV |
-
----
-
-## Architecture
-
-```
-app/
-  layout.tsx        Root layout
-  page.tsx           All state; wires components together
-  globals.css        Design tokens + styles
-lib/
-  types.ts           Shared types (RawRow, Student, CleaningReport)
-  cleaning.ts         Pure cleaning pipeline, no UI dependency
-  csv.ts              CSV parsing (upload) and export (shortlist)
-components/
-  UploadZone.tsx
-  CleaningSummary.tsx
-  DataTable.tsx        Cleaned dataset + Active/Debarred toggle
-  FilterPanel.tsx
-  ShortlistStats.tsx
-  ShortlistTable.tsx
-  ExportButton.tsx
-sample-data.csv     Sample rows for testing
+```text
+student-data-pipeline/
+├── app/
+│   ├── page.tsx          # Main UI: upload, cleaned table, filter, shortlist, export
+│   ├── layout.tsx        # Root layout
+│   └── globals.css       # Styling
+├── lib/
+│   ├── cleaning.ts       # Data cleaning and validation pipeline
+│   ├── csv.ts            # CSV upload parsing and shortlist export
+│   └── types.ts          # Shared TypeScript types
+├── components/           # UI components (upload, table, filter, toggle, export)
+├── sample-data.csv       # Sample dataset for quick testing
+├── package.json          # Project dependencies
+├── README.md             # Project documentation
+└── .gitignore            # Ignored files and directories
 ```
 
-**Design principle:** `lib/cleaning.ts` has zero UI dependencies — pure
-functions, testable in isolation. Every component is "dumb" (props in,
-callbacks out); all real state lives in `app/page.tsx`, giving a single
-source of truth for shortlist membership. That's what makes the filter and
-toggle update instantly with no extra plumbing.
+## Live Demo
 
----
+Live Application: https://rm-task-nine.vercel.app/
 
-## Data cleaning logic
+## Video Demonstration
 
-Runs in three passes inside `cleanDataset()` (`lib/cleaning.ts`):
+90-Second Demo: student-data-pipeline/public/demo_video.mov
 
-**1. Normalize each field**
 
-| Column | Handles | Rule |
-|---|---|---|
-| Name | Wrapping quotes, stray apostrophes, inconsistent case | Strip punctuation, Title Case |
-| Gender | `M/m/Male/male`, `F/f/Female/female`, ambiguous `0`/`1` | Map to `Male`/`Female`; `0`/`1` → `Undefined` (see [Key decisions](#key-decisions)) |
-| Grade | `"11"` vs `"Grade 11"` | Extract digits, validate 1–12 |
-| Math/Science/English | Plain numbers vs `"NN marks"` | Extract numeric value, validate 0–100 |
+The video demonstration covers:
 
-**2. Impute and recalculate**
-Rows with no usable name, gender, or grade are dropped
-(`invalidRowsDropped`). Missing subject scores are imputed with the
-dataset's own median for that subject (not zero) and flagged `imputed`.
-`Total` is always recalculated as `Math + Science + English` and compared
-against the original; mismatches are corrected and flagged `corrected`.
+- CSV upload process
+- Automated data cleaning steps
+- Score total recalculation
+- Applying the Minimum Total filter
+- Toggling Active/Debarred status
+- Live shortlist updates
+- CSV shortlist export functionality
 
-**3. Deduplicate**
-A row is a duplicate only if normalized name, grade, **and all three
-scores** match another row exactly — not name alone, since the dataset has
-many distinct students sharing a first name.
+## GitHub
 
----
-
-## Key decisions
-
-**Gender `0`/`1` values are `Undefined`, not guessed.**
-The dataset has no way to determine whether `0` or `1` maps to Male or
-Female. Rather than guessing (and silently mislabeling students with no way
-to detect it), these rows are classified as an explicit third value,
-`Undefined`, visible in both the cleaning summary and the dataset table. If
-the true encoding is ever confirmed, it's a one-line change in
-`normalizeGender()`.
-
-**Duplicates are matched on the full record, not just name.**
-Name-only matching would have deleted real, distinct students who share a
-first name.
-
-**`Total` uses its own parser, separate from subject scores.**
-An earlier version reused the 0–100 subject-score parser for `Total`
-(0–300 range), which incorrectly nulled out every total over 100. Fixed
-with a dedicated `parseTotal()` function.
-
-**Debarred exclusion is shown, not just implemented.**
-The shortlist panel displays a live "X active · Y debarred (excluded
-automatically)" line, and shortlist membership is computed by a single
-`useMemo` filtering on status and minimum Total together — one code path,
-not two that could drift out of sync.
-
----
-
-## Function reference
-
-Full reasoning in [FUNCTIONS.md](./FUNCTIONS.md).
-
-| Function | File | Purpose |
-|---|---|---|
-| `normalizeName(raw)` | `lib/cleaning.ts` | Strip quotes/apostrophes, Title Case |
-| `normalizeGender(raw)` | `lib/cleaning.ts` | Map to `Male`/`Female`/`Undefined` |
-| `normalizeGrade(raw)` | `lib/cleaning.ts` | Extract digits, validate 1–12 |
-| `parseScore(raw)` | `lib/cleaning.ts` | Extract number, validate 0–100 |
-| `parseTotal(raw)` | `lib/cleaning.ts` | Extract number, validate 0–300 |
-| `median(values)` | `lib/cleaning.ts` | Median for imputation |
-| `buildDedupeKey(student)` | `lib/cleaning.ts` | Name+grade+scores key for dedup |
-| `cleanDataset(rawRows)` | `lib/cleaning.ts` | Orchestrates all passes |
-| `parseCSVFile(file)` | `lib/csv.ts` | Parse uploaded CSV |
-| `exportShortlistToCSV(students)` | `lib/csv.ts` | Export shortlist to CSV |
+Repository: `https://github.com/vaishnavifrsharma/RM-TASK`
